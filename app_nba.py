@@ -1,6 +1,8 @@
 import streamlit as st
 import google.generativeai as genai
 import json
+import requests
+from datetime import datetime
 
 # Configuración de página para Diseño Responsivo (Dual PC/Móvil)
 st.set_page_config(
@@ -75,13 +77,38 @@ def analizar_partidos_nba():
     
     model = genai.GenerativeModel(nombre_modelo)
     
-    prompt = """
-    Actúa como un analista cuantitativo experto de la NBA. Hoy es 31 de marzo de 2026.
-    Analiza la cartelera de juegos (ej. Phoenix Suns vs Orlando Magic, New York Knicks vs Houston Rockets, etc.).
+    # Fecha dinámica
+    fecha_actual = datetime.now().strftime("%d-%m-%Y")
+    
+    # Obtener partidos EN VIVO reales de hoy para evitar Alucinaciones de la IA
+    partidos_hoy = "No se pudieron cargar los partidos."
+    try:
+        url_espn = 'http://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard'
+        res = requests.get(url_espn, timeout=5)
+        if res.status_code == 200:
+            data = res.json()
+            # 'pre' = Por empezar, 'in' = En Vivo, 'post' = Terminado
+            # Solo conservamos los que NO han empezado
+            games = [
+                event['name'] for event in data.get('events', [])
+                if event.get('status', {}).get('type', {}).get('state') == 'pre'
+            ]
+            if games:
+                partidos_hoy = ", ".join(games)
+            else:
+                partidos_hoy = "No hay partidos programados para hoy en la cartelera."
+    except Exception:
+        pass
+        
+    prompt = f"""
+    Actúa como un analista cuantitativo experto de la NBA. Hoy es {fecha_actual}.
+    CARTELERA REAL DE HOY: {partidos_hoy}.
+    ⚠️ REGLA 1: SOLO PUEDES elegir jugadores que pertenezcan a los equipos mencionados en la cartelera real de hoy. 
+    ⚠️ REGLA 2: No recomiendes a un jugador si sabes que está lesionado frecuentemente o descartado para este partido.
     Genera el TOP 5 de mejores jugadas de valor (Value Bets) analizando Mercados: Puntos, Rebotes, Asistencias, Stocks, Triples, 2PM.
     Devuelve la respuesta ESTRICTAMENTE en este formato JSON (sin texto adicional, sin bloques de código markdown, solo el JSON puro):
     [
-      {
+      {{
         "ranking": 1,
         "jugador": "Nombre Jugador (Equipo)",
         "mercado": "Nombre Mercado",
@@ -89,13 +116,13 @@ def analizar_partidos_nba():
         "probabilidad_over": 65,
         "analisis_racha": "🔥 Caliente (detalles...)",
         "factor_clave": "Detalles tácticos y matchup..."
-      },
+      }},
       ... hasta 5
     ]
     """
     
     try:
-        with st.spinner("🤖 Inicializando Motor Gemini... Procesando estadísticas del 31/03/2026..."):
+        with st.spinner(f"🤖 Ejecutando análisis para los partidos en vivo ({fecha_actual})..."):
             response = model.generate_content(prompt)
             # Limpiar posible markdown
             json_str = response.text.replace("```json", "").replace("```", "").strip()
